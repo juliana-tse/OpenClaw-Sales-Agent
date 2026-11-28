@@ -1,0 +1,121 @@
+{
+  "gateway": {
+    "mode": "local",
+    "port": 18789,
+    "bind": "loopback",
+    "auth": {
+      "mode": "token",
+      "token": "YOUR_GATEWAY_AUTH_TOKEN"
+    },
+    "tailscale": {
+      "mode": "off"
+    }
+  },
+  "agents": {
+    "defaults": {
+      "workspace": "/absolute/path/to/OpenClaw-Sales-Agent",
+      "model": {
+        "primary": "xai/grok-4.7"
+      }
+    },
+    "entries": {
+      "sales-agent": {
+        "name": "sales-agent",
+        "workspace": "/absolute/path/to/OpenClaw-Sales-Agent",
+        "identity": {
+          "name": "sales-agent",
+          "emoji": "🤝",
+          "theme": "Brightway Academy Sales Agent — sharp, calm, and security-first."
+        }
+      }
+    }
+  },
+  "plugins": {
+    "allow": [
+      "slack"
+    ],
+    "entries": {
+      "xai": {
+        "enabled": true
+      },
+      "slack": {
+        "enabled": true
+      }
+    }
+  },
+  "channels": {
+    "slack": {
+      "enabled": true,
+      "mode": "socket",
+      "groupPolicy": "allowlist",
+      "channels": {
+        "YOUR_SALES_AGENT_CHANNEL_ID": {
+          "enabled": true
+        }
+      },
+      "botToken": "YOUR_SLACK_BOT_TOKEN",
+      "appToken": "YOUR_SLACK_APP_TOKEN"
+    }
+  },
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "xai": {
+        "baseUrl": "https://api.x.ai/v1",
+        "api": "openai-responses",
+        "models": [],
+        "apiKey": "YOUR_XAI_API_KEY"
+      }
+    }
+  },
+  "tools": {
+    "profile": "messaging",
+    "deny": [
+      "drive_*",
+      "docs_*",
+      "sheets_*",
+      "slides_*",
+      "gmail_message_trash",
+      "gmail_message_modify",
+      "calendar_event_delete",
+      "calendar_event_update",
+      "group:web",
+      "group:ui",
+      "group:nodes",
+      "group:automation",
+      "group:media",
+      "write",
+      "edit",
+      "apply_patch",
+      "sessions_spawn",
+      "sessions_send",
+      "conversations_send",
+      "conversations_turn",
+      "group:runtime"
+    ],
+    "fs": {
+      "workspaceOnly": true
+    },
+    "exec": {
+      "security": "deny",
+      "ask": "always"
+    },
+    "elevated": {
+      "enabled": false
+    },
+    "sessions": {
+      "visibility": "self"
+    },
+    "agentToAgent": {
+      "enabled": false
+    },
+    "web": {
+      "search": {
+        "enabled": false
+      },
+      "fetch": {
+        "enabled": false
+      }
+    }
+  }
+}

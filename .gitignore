@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+
+# Local OpenClaw config (copy from config/openclaw.example.json)
+config/openclaw.json
+openclaw.json
+secrets/
+
+*.log
+.DS_Store
