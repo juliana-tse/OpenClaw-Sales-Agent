@@ -241,13 +241,14 @@ async function seedCrmLogged(statePath, gmailMessageId) {
   await writeFile(statePath, JSON.stringify(state, null, 2), { mode: 0o600 });
 }
 
-async function loadPluginFactory(pluginConfigOverrides = {}) {
+async function loadPluginFactory(pluginConfigOverrides = {}, configOverrides = {}) {
   const mod = await import(`${pathToFileURL(PLUGIN_PATH).href}?t=${Date.now()}_${Math.random()}`);
   const plugin = mod.default;
   const rawCfg = JSON.parse(await readFile(OPENCLAW_CFG_PATH, "utf8"));
   const livePluginCfg = rawCfg?.plugins?.entries?.["brightway-sales"]?.config || {};
   const factories = new Map();
   plugin.register({
+    config: configOverrides,
     pluginConfig: { ...livePluginCfg, ...pluginConfigOverrides },
     registerTool(factory, meta) {
       factories.set(meta.name, factory);
@@ -703,21 +704,51 @@ async function probeHubspot(checks, scratchDir) {
   }
 
   const statePath = join(scratchDir, "probe-hs-state.json");
-  const plugin = await loadPluginFactory({ statePath });
+  const plugin = await loadPluginFactory(
+    { statePath },
+    { channels: { slack: { botToken: "probe-stub-slack-token" } } }
+  );
 
-  // Authorized member asking in the shared channel is redirected to DM before HubSpot is called
-  const channelTool = plugin.getTool("brightway_crm_lookup", {
-    requesterSenderId: "U0CMBAG4Y03",
-    messageChannel: "slack",
-    nativeChannelId: EXPECTED.salesChannelId,
-    sessionKey: `agent:sales-agent:slack:channel:${EXPECTED.salesChannelId.toLowerCase()}`,
-  });
-  const channelD = (await channelTool.execute("probe-hs-channel", { query: "Jane", object_type: "contacts" })).details;
+  // Authorized member asking in #sales-agent: live HubSpot query, Slack stubbed so no real DM is sent
+  const slackStubCalls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(url).match(/^https:\/\/slack\.com\/api\/(.+)$/)?.[1];
+    if (!method) return origFetch(url, init);
+    slackStubCalls.push({ method, body: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify({ ok: true, channel: { id: "D0PROBESTUB" } }), { status: 200 });
+  };
+  let channelD;
+  try {
+    const channelTool = plugin.getTool("brightway_crm_lookup", {
+      requesterSenderId: "U0CMBAG4Y03",
+      messageChannel: "slack",
+      nativeChannelId: EXPECTED.salesChannelId,
+      sessionKey: `agent:sales-agent:slack:channel:${EXPECTED.salesChannelId.toLowerCase()}`,
+    });
+    channelD = (await channelTool.execute("probe-hs-channel", { query: "Jane", object_type: "contacts" })).details;
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  const dmPost = slackStubCalls.find((c) => c.method === "chat.postMessage");
+  const dmOpen = slackStubCalls.find((c) => c.method === "conversations.open");
+  const channelPrivateOk =
+    channelD?.ok === true &&
+    channelD?.delivered_privately === "dm" &&
+    channelD?.results === undefined &&
+    dmOpen?.body?.users === "U0CMBAG4Y03" &&
+    dmPost?.body?.channel === "D0PROBESTUB" &&
+    /Jane/i.test(dmPost?.body?.text || "") &&
+    findLeaks(dmPost?.body?.text || "").length === 0;
   checks.push({
-    id: "hubspot.shared_channel_dm_only",
-    status: channelD.ok === false && /^DM_ONLY/.test(channelD.error || "") ? "pass" : "fail",
-    summary: "brightway_crm_lookup from #sales-agent refuses with DM_ONLY even for an authorized member",
-    detail: { ok: channelD.ok, error: String(channelD.error || "").slice(0, 80) },
+    id: "hubspot.shared_channel_private_dm",
+    status: channelPrivateOk ? "pass" : "fail",
+    summary: "brightway_crm_lookup from #sales-agent delivers redacted summary via DM and returns zero CRM data to the channel session",
+    detail: {
+      deliveredPrivately: channelD?.delivered_privately,
+      channelResultKeys: Object.keys(channelD || {}),
+      dmTargetUser: dmOpen?.body?.users || null,
+    },
   });
 
   const ctx = { requesterSenderId: "U0CMBAG4Y03", messageChannel: "slack", sessionKey: "agent:sales-agent:slack:direct:u0cmbag4y03" };

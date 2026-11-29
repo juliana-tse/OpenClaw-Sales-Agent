@@ -200,6 +200,7 @@ export async function setupHarness(t, cfg, mockFetch = null) {
 
   const factories = new Map();
   plugin.register({
+    config: { channels: { slack: { botToken: cfg.slackBotToken ?? "fake-slack-bot-token" } } },
     pluginConfig: {
       mailbox: cfg.mailbox,
       salesChannelId: cfg.salesChannelId,

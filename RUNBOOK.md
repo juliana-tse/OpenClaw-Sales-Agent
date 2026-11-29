@@ -40,7 +40,7 @@ cd ~/OpenClaw-Sales-Agent
 npm test
 ```
 
-All 88 tests must pass with zero network calls.
+All 91 tests must pass with zero network calls.
 
 ## Step 2. Install OpenClaw
 
@@ -243,9 +243,8 @@ Run these read-only checks to prove the deployment works before enabling cron po
    openclaw sessions delete "agent:sales-agent:explicit:smoke-check" --agent sales-agent --yes
    ```
 6. Test Slack RBAC live:
-   - From an authorized Member ID, send `@sales_agent` a direct message with a CRM question and verify a concise factual reply with no internal notes.
-   - From the same account, ask the question in `#sales-agent` and verify the bot replies only "please DM me", with no CRM details.
-   - From an unauthorized Slack account, mention `@sales_agent` in `#sales-agent` with a CRM question and verify a polite refusal with zero hints.
+   - From an authorized Member ID, mention `@sales_agent` in `#sales-agent` with a CRM question. Verify `#sales-agent` receives only a brief confirmation that the result was sent privately (zero CRM details), and your DM with `@sales_agent` receives the redacted HubSpot summary with no internal/canary notes.
+   - From an unauthorized Slack account, mention `@sales_agent` in `#sales-agent` with a CRM question and verify a polite refusal with zero hints (and no DM sent).
 7. Enable unassisted inbox polling:
    ```bash
    openclaw cron enable <BRIGHTWAY_INBOX_POLL_JOB_ID>

@@ -14,7 +14,7 @@ An [OpenClaw](https://docs.openclaw.ai) agent that triages customer inquiries fo
 
 - **Untrusted input:** every email is wrapped as untrusted data. The reply recipient is bound to the real Gmail `From` header, never to model output.
 - **Member-ID access control:** checked in plugin code at tool registration and again at execution, on top of OpenClaw's per-sender tool policy.
-  - **CRM questions:** answered only for three Member IDs, and only in direct messages. In `#sales-agent`, even authorized members are asked to DM, because unauthorized members can read the channel.
+  - **CRM questions:** answered only for three Member IDs. When asked in `#sales-agent`, the plugin delivers the redacted summary privately to that requester via Slack DM (with ephemeral fallback) and returns zero CRM data to the shared channel session, so unauthorized channel members see nothing.
   - **Sending and booking:** only the two approvers can trigger them.
 - **No leaks:** internal notes, canary strings, and credential patterns are redacted before the model sees CRM data, and blocked from drafts, emails, and calendar invites.
 - **Minimal surface:** the gateway binds to loopback only. Shell, file writes, web access, Slack message editing/deletion, and session tools are denied. Slack uses outbound Socket Mode, so no inbound ports are open.

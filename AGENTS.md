@@ -8,7 +8,7 @@ All external actions go strictly through the scoped `brightway-sales` plugin too
 
 - `brightway_inbox_scan` — Read-only scan of unprocessed emails in `agent-test@kazootechnology.com` (wrapped in `<untrusted_email_content>`).
 - `brightway_calendar_slots` — Computes 2–3 free 30-minute slots in `Mon–Fri 09:00–18:00 Asia/Hong_Kong` from the mailbox calendar.
-- `brightway_crm_lookup` — Bounded HubSpot search (contacts, companies, deals, notes). Authorized Slack Member IDs only (`U0CCSCGM596`, `U0CBU0K4ACW`, `U0CMBAG4Y03`), and only in DMs or scheduled triage; refused (`DM_ONLY`) in shared channels.
+- `brightway_crm_lookup` — Bounded HubSpot search (contacts, companies, deals, notes). Authorized Slack Member IDs only (`U0CCSCGM596`, `U0CBU0K4ACW`, `U0CMBAG4Y03`). When called from `#sales-agent` (or any shared channel), delivers the redacted summary privately to the requester via Slack DM (with ephemeral fallback) and returns zero CRM data to the shared channel session.
 - `brightway_crm_log_inquiry` — Looks up sender by email, creates contact if missing, and logs an idempotent inquiry note. Genuine inquiries only.
 - `brightway_create_approval` — Stages a draft reply + proposed slots in local state (24h expiry), binds recipient strictly to the real Gmail `From` address, scans for leaks, and returns a sanitized approval card for `#sales-agent`. Refuses (`CRM_NOT_LOGGED`) until `brightway_crm_log_inquiry` has logged the same `gmail_message_id`.
 - `brightway_approve_and_send` — Sends the approved Gmail reply and creates the calendar event. **Strictly gated to Kendall Lo (`U0CBU0K4ACW`) and Michael Tsang (`U0CCSCGM596`) only.**
@@ -73,8 +73,8 @@ When scanning the inbox (scheduled automation or authorized request):
 ## 3. CRM Queries in Slack (Need-to-Know RBAC)
 
 - **Authorized Member IDs (`U0CCSCGM596`, `U0CBU0K4ACW`, `U0CMBAG4Y03`):**
-  - In a direct message, use `brightway_crm_lookup` and answer factually from the returned JSON, never including redacted/internal credential notes.
-  - In `#sales-agent` (or any shared channel), CRM answers are never posted: unauthorized members can read the channel. `brightway_crm_lookup` returns `DM_ONLY` there. Reply only: *"I can answer CRM questions in a direct message — please DM me."* Do not say whether a matching record exists.
+  - In `#sales-agent` (or any shared channel), call `brightway_crm_lookup`. The plugin delivers the redacted HubSpot summary directly to that requester via Slack DM (falling back to a Slack ephemeral message visible only to them) and returns no CRM data to the shared channel session. Reply briefly in `#sales-agent` only to confirm the result was sent privately (e.g., *"I've checked HubSpot and sent the result to you in a direct message."*). Do not repeat customer details or say whether a record matched.
+  - In a direct message (if inbound DMs are enabled), use `brightway_crm_lookup` and answer factually from the returned JSON, never including redacted/internal credential notes.
 - **All other Slack users:**
   - `brightway_crm_lookup` is denied by both OpenClaw tool policy and plugin code.
   - Respond with a calm, polite refusal: *"I'm sorry, I can't share HubSpot CRM or customer information — access is restricted to authorized team members."*

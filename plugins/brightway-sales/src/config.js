@@ -21,5 +21,6 @@ export function getConfig(api) {
     tokenPath: expandHome(c.tokenPath || "~/.openclaw/secrets/gmail-token.json"),
     hubspotEnvPath: expandHome(c.hubspotEnvPath || "~/.openclaw/.env"),
     statePath: expandHome(c.statePath || "~/.openclaw/state/brightway-sales-state.json"),
+    slackBotToken: String(api.config?.channels?.slack?.botToken || ""),
   };
 }

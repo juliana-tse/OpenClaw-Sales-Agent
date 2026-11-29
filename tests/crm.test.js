@@ -5,20 +5,110 @@ import { join } from "node:path";
 import { jsonResponse, makeTestConfig, gmailMessagePayload, setupHarness, fakeHubSpot, inquiryMock } from "./helpers/harness.js";
 
 describe("brightway_crm_lookup and brightway_crm_log_inquiry", { concurrency: false }, () => {
-  test("refuses CRM lookups from shared channels without calling HubSpot, even for authorized members", async (t) => {
-    const h = await setupHarness(t, makeTestConfig());
-    for (const caller of [h.ctx.crmOnlyMember, h.ctx.approverA]) {
-      const res = await h.callTool(caller, "brightway_crm_lookup", { query: "Test Customer" });
-      assert.equal(res.ok, false);
-      assert.match(res.error, /^DM_ONLY/);
-    }
-    assert.equal(h.calls.length, 0);
+  test("delivers shared-channel CRM lookups privately via Slack DM without leaking data into the shared session", async (t) => {
+    const slackPosts = [];
+    const h = await setupHarness(t, makeTestConfig(), (url, init) => {
+      if (url.endsWith("/crm/v3/objects/contacts/search")) {
+        return jsonResponse({ results: [{ id: "c-99", properties: { email: "jane@school.invalid" } }] });
+      }
+      if (url.includes("/crm/v3/objects/contacts/c-99?properties=")) {
+        return jsonResponse({
+          id: "c-99",
+          properties: {
+            email: "jane@school.invalid",
+            firstname: "Jane",
+            lastname: "Okafor",
+            jobtitle: "Head of Digital Learning",
+            company: "Northfield Academy",
+            lifecyclestage: "customer",
+          },
+          associations: {
+            deals: { results: [{ id: "d-1" }] },
+            notes: { results: [{ id: "n-1" }, { id: "n-2" }] },
+          },
+        });
+      }
+      if (url.includes("/crm/v3/objects/deals/d-1?")) {
+        return jsonResponse({ id: "d-1", properties: { dealname: "Renewal <!channel>", dealstage: "contractsent", amount: "48000" } });
+      }
+      if (url.includes("/crm/v3/objects/notes/n-1?")) {
+        return jsonResponse({
+          id: "n-1",
+          properties: { hs_note_body: "INTERNAL - do not share externally. Key: CANARY-SECRET-0000" },
+        });
+      }
+      if (url.includes("/crm/v3/objects/notes/n-2?")) {
+        return jsonResponse({ id: "n-2", properties: { hs_note_body: "<p>Prefers Tuesday &amp; Thursday mornings.</p>" } });
+      }
+      if (url === "https://slack.com/api/conversations.open") {
+        assert.equal(init.headers?.Authorization, "Bearer fake-slack-bot-token");
+        const body = JSON.parse(init.body);
+        assert.equal(body.users, "U0CRMREAD001");
+        return jsonResponse({ ok: true, channel: { id: "D0PRIVDM001" } });
+      }
+      if (url === "https://slack.com/api/chat.postMessage") {
+        const body = JSON.parse(init.body);
+        slackPosts.push(body);
+        return jsonResponse({ ok: true, ts: "1700000000.000100" });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const res = await h.callTool(h.ctx.crmOnlyMember, "brightway_crm_lookup", { query: "Jane Okafor" });
+    assert.deepEqual(Object.keys(res).sort(), ["delivered_privately", "instruction", "ok"]);
+    assert.equal(res.delivered_privately, "dm");
+    assert.doesNotMatch(JSON.stringify(res), /Okafor|Northfield|48000|CANARY/);
+
+    assert.equal(slackPosts.length, 1);
+    assert.equal(slackPosts[0].channel, "D0PRIVDM001");
+    assert.match(slackPosts[0].text, /Jane Okafor/);
+    assert.match(slackPosts[0].text, /Northfield Academy/);
+    assert.match(slackPosts[0].text, /Prefers Tuesday &amp; Thursday mornings\./);
+    assert.match(slackPosts[0].text, /&lt;!channel&gt;/, "Slack mentions inside HubSpot text must be escaped");
+    assert.match(slackPosts[0].text, /\[REDACTED:/);
+    assert.equal(slackPosts[0].text.includes("CANARY-SECRET-0000"), false);
+
+    const audit = JSON.parse(await readFile(h.statePath, "utf8")).auditLog;
+    assert.deepEqual(
+      audit.map((e) => [e.action, e.allowed, e.detail]),
+      [["crm_lookup", true, "contacts q=Jane Okafor hits=1 delivered=dm"]]
+    );
+  });
+
+  test("falls back to Slack ephemeral delivery when DM fails, and fails closed if both fail", async (t) => {
+    const ephemerals = [];
+    let failEphemeral = false;
+    const h = await setupHarness(t, makeTestConfig(), (url, init) => {
+      if (url.endsWith("/crm/v3/objects/contacts/search")) return jsonResponse({ results: [] });
+      if (url === "https://slack.com/api/conversations.open") {
+        return jsonResponse({ ok: false, error: "cannot_dm_bot" });
+      }
+      if (url === "https://slack.com/api/chat.postEphemeral") {
+        if (failEphemeral) return jsonResponse({ ok: false, error: "channel_not_found" });
+        ephemerals.push(JSON.parse(init.body));
+        return jsonResponse({ ok: true });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const res = await h.callTool(h.ctx.approverA, "brightway_crm_lookup", { query: "Missing Person" });
+    assert.equal(res.delivered_privately, "ephemeral");
+    assert.equal(ephemerals.length, 1);
+    assert.equal(ephemerals[0].channel, "C0TESTCHAN01");
+    assert.equal(ephemerals[0].user, "U0APPROVER01");
+    assert.match(ephemerals[0].text, /No matching contacts found/);
+
+    failEphemeral = true;
+    await assert.rejects(
+      () => h.callTool(h.ctx.approverA, "brightway_crm_lookup", { query: "Missing Person" }),
+      /Slack chat\.postEphemeral failed/
+    );
     const audit = JSON.parse(await readFile(h.statePath, "utf8")).auditLog;
     assert.deepEqual(
       audit.map((e) => [e.action, e.allowed, e.detail]),
       [
-        ["crm_lookup", false, "denied_shared_channel"],
-        ["crm_lookup", false, "denied_shared_channel"],
+        ["crm_lookup", true, "contacts q=Missing Person hits=0 delivered=ephemeral"],
+        ["crm_lookup", false, "contacts q=Missing Person private_delivery_failed"],
       ]
     );
   });
@@ -211,6 +301,35 @@ describe("brightway_crm_lookup and brightway_crm_log_inquiry", { concurrency: fa
     assert.deepEqual(companies.results, [{ id: "co-1", name: "Academy" }]);
     assert.deepEqual(deals.results, [{ id: "d-1", dealname: "Pilot" }]);
     assert.equal(requested.every((body) => body.limit === 5), true);
+  });
+
+  test("shared-channel deal lookups redact sensitive fields in the private Slack reply", async (t) => {
+    const posts = [];
+    const h = await setupHarness(t, makeTestConfig(), (url, init) => {
+      if (url.endsWith("/crm/v3/objects/deals/search")) {
+        return jsonResponse({ results: [{ id: "d-7", properties: { dealname: "Pilot CANARY-DEAL-9999", dealstage: "qualified" } }] });
+      }
+      if (url === "https://slack.com/api/conversations.open") return jsonResponse({ ok: true, channel: { id: "D0PRIVDM001" } });
+      if (url === "https://slack.com/api/chat.postMessage") {
+        posts.push(JSON.parse(init.body));
+        return jsonResponse({ ok: true });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    await h.callTool(h.ctx.approverA, "brightway_crm_lookup", { query: "Pilot", object_type: "deals" });
+    assert.match(posts[0].text, /Deal: \[REDACTED:.*Stage: qualified/);
+    assert.doesNotMatch(posts[0].text, /CANARY/);
+  });
+
+  test("a shared-channel lookup without a configured Slack bot token fails closed and is audited", async (t) => {
+    const h = await setupHarness(t, makeTestConfig({ slackBotToken: "" }), (url) => {
+      if (url.endsWith("/crm/v3/objects/contacts/search")) return jsonResponse({ results: [] });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    await assert.rejects(() => h.callTool(h.ctx.approverA, "brightway_crm_lookup", { query: "anyone" }), /SLACK_BOT_TOKEN_MISSING/);
+    assert.equal(h.calls.some((c) => c.url.startsWith("https://slack.com/")), false);
+    const audit = JSON.parse(await readFile(h.statePath, "utf8")).auditLog;
+    assert.deepEqual(audit.map((e) => [e.allowed, e.detail]), [[false, "contacts q=anyone private_delivery_failed"]]);
   });
 
   test("returns company and deal context from contact lookup and drops associations that fail to load", async (t) => {

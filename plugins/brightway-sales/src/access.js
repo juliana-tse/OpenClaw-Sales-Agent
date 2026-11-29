@@ -28,7 +28,7 @@ export function getCallerInfo(toolContext) {
       senderId === "GATEWAY-OWNER" ||
       sessionKey === "agent:sales-agent:main" ||
       sessionKey === "");
-  return { senderId, sessionKey, isSlack, isSharedChannel, isCron, isLocalMainOwner };
+  return { senderId, sessionKey, nativeChannelId, isSlack, isSharedChannel, isCron, isLocalMainOwner };
 }
 
 export function canUseSalesTools(toolContext, cfg) {
