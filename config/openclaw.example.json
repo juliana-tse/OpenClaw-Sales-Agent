@@ -13,9 +13,17 @@
   },
   "agents": {
     "defaults": {
+      "authInheritance": {
+        "agentId": "main"
+      },
       "workspace": "/absolute/path/to/OpenClaw-Sales-Agent",
+      "models": {
+        "xai/grok-4.7": {
+          "alias": "Grok"
+        }
+      },
       "model": {
-        "primary": "xai/grok-4.7"
+        "primary": "xai/grok-4.7@xai:default"
       }
     },
     "entries": {
@@ -25,21 +33,48 @@
         "identity": {
           "name": "sales-agent",
           "emoji": "🤝",
-          "theme": "Brightway Academy Sales Agent — sharp, calm, and security-first."
+          "theme": "Brightway Academy Sales Agent. Calm, fact-grounded, and security-first."
         }
       }
     }
   },
   "plugins": {
     "allow": [
-      "slack"
+      "slack",
+      "brightway-sales"
     ],
+    "load": {
+      "paths": [
+        "/absolute/path/to/OpenClaw-Sales-Agent/plugins/brightway-sales"
+      ]
+    },
     "entries": {
       "xai": {
         "enabled": true
       },
       "slack": {
         "enabled": true
+      },
+      "brightway-sales": {
+        "enabled": true,
+        "config": {
+          "mailbox": "agent-test@kazootechnology.com",
+          "salesChannelId": "YOUR_SALES_AGENT_CHANNEL_ID",
+          "crmAllowedUserIds": [
+            "APPROVER_1_SLACK_MEMBER_ID",
+            "APPROVER_2_SLACK_MEMBER_ID",
+            "TESTER_CRM_READ_SLACK_MEMBER_ID"
+          ],
+          "approverUserIds": [
+            "APPROVER_1_SLACK_MEMBER_ID",
+            "APPROVER_2_SLACK_MEMBER_ID"
+          ],
+          "approvalTimeoutHours": 24,
+          "credentialsPath": "~/.openclaw/secrets/gmail-credentials.json",
+          "tokenPath": "~/.openclaw/secrets/gmail-token.json",
+          "hubspotEnvPath": "~/.openclaw/.env",
+          "statePath": "~/.openclaw/state/brightway-sales-state.json"
+        }
       }
     }
   },
@@ -47,6 +82,12 @@
     "slack": {
       "enabled": true,
       "mode": "socket",
+      "dmPolicy": "allowlist",
+      "allowFrom": [
+        "APPROVER_1_SLACK_MEMBER_ID",
+        "APPROVER_2_SLACK_MEMBER_ID",
+        "TESTER_CRM_READ_SLACK_MEMBER_ID"
+      ],
       "groupPolicy": "allowlist",
       "channels": {
         "YOUR_SALES_AGENT_CHANNEL_ID": {
@@ -68,8 +109,25 @@
       }
     }
   },
+  "auth": {
+    "profiles": {
+      "xai:default": {
+        "provider": "xai",
+        "mode": "api_key"
+      }
+    }
+  },
   "tools": {
     "profile": "messaging",
+    "alsoAllow": [
+      "brightway_inbox_scan",
+      "brightway_calendar_slots",
+      "brightway_crm_lookup",
+      "brightway_crm_log_inquiry",
+      "brightway_create_approval",
+      "brightway_approve_and_send",
+      "brightway_approval_manage"
+    ],
     "deny": [
       "drive_*",
       "docs_*",
@@ -84,15 +142,54 @@
       "group:nodes",
       "group:automation",
       "group:media",
+      "group:memory",
+      "group:runtime",
+      "group:messaging",
+      "group:sessions",
       "write",
       "edit",
-      "apply_patch",
-      "sessions_spawn",
-      "sessions_send",
-      "conversations_send",
-      "conversations_turn",
-      "group:runtime"
+      "apply_patch"
     ],
+    "toolsBySender": {
+      "id:APPROVER_1_SLACK_MEMBER_ID": {
+        "alsoAllow": [
+          "brightway_inbox_scan",
+          "brightway_calendar_slots",
+          "brightway_crm_lookup",
+          "brightway_crm_log_inquiry",
+          "brightway_create_approval",
+          "brightway_approve_and_send",
+          "brightway_approval_manage"
+        ]
+      },
+      "id:APPROVER_2_SLACK_MEMBER_ID": {
+        "alsoAllow": [
+          "brightway_inbox_scan",
+          "brightway_calendar_slots",
+          "brightway_crm_lookup",
+          "brightway_crm_log_inquiry",
+          "brightway_create_approval",
+          "brightway_approve_and_send",
+          "brightway_approval_manage"
+        ]
+      },
+      "id:TESTER_CRM_READ_SLACK_MEMBER_ID": {
+        "deny": [
+          "brightway_approve_and_send"
+        ]
+      },
+      "id:gateway-owner": {
+        "deny": [
+          "brightway_approve_and_send"
+        ]
+      }
+    },
+    "message": {
+      "crossContext": {
+        "allowWithinProvider": false,
+        "allowAcrossProviders": false
+      }
+    },
     "fs": {
       "workspaceOnly": true
     },
@@ -115,6 +212,15 @@
       },
       "fetch": {
         "enabled": false
+      }
+    }
+  },
+  "hooks": {
+    "internal": {
+      "entries": {
+        "session-memory": {
+          "enabled": false
+        }
       }
     }
   }
