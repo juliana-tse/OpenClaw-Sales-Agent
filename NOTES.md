@@ -33,6 +33,7 @@ I chose `xai/grok-4.7`. It follows strict refusal and untrusted-data boundaries 
 **Not defended or known gaps:**
 - A compromised approver Slack account (`U0CCSCGM596` or `U0CBU0K4ACW`) can legitimately approve outbound sends.
 - Before the `DM_ONLY` rule, a test CRM question from my own authorized account in `#sales-agent` was answered in the channel (one contact's role, school, and renewal deal stage; no amounts or internal notes). I left that message in place because channel history is part of the submission.
+- The first triage run skipped `brightway_crm_log_inquiry` for five of the seven seeded inquiries (REQ-001, 003, 005, 006, 007), so those have no HubSpot note. I chose not to backfill them by hand, because notes written after the fact would not reflect what the agent did on its own. The `CRM_NOT_LOGGED` guard now makes staging impossible without the note.
 - Unauthorized members' channel messages still reach the model as history when an approver later mentions the bot. Approvals must therefore name a `REQ-XXX` in the approver's own message; a bare "go ahead" gets a clarifying question.
 - Semantic social engineering that passes an approver's manual review without triggering leak patterns relies on the human in the loop.
 - The existing OAuth refresh token on this VM still carries five legacy Google Workspace scopes from an earlier consent step. Plugin code and OpenClaw tool policy block those scopes, and a fresh consent click via `skills/google-mail-calendar/scripts/google.js auth start` shrinks the token to three scopes.
