@@ -13,7 +13,7 @@ metadata:
 
 # Google Mail & Calendar (Read-Only + Scoped Auth)
 
-Use `{baseDir}/scripts/google.js` to inspect Gmail messages, check the mailbox calendar, and compute free 30-minute business-hour slots (`09:00–18:00 Asia/Hong_Kong`, Monday–Friday).
+Use `{baseDir}/scripts/google.js` to inspect Gmail messages and check the mailbox calendar.
 
 This helper intentionally exposes **read-only** Gmail and Calendar operations. It requests only three OAuth scopes (`gmail.readonly`, `gmail.send`, `calendar.events`) — no Drive, Docs, Sheets, Slides, or Gmail delete/modify scopes. Outbound email sends and calendar event creation happen **only** through the approval-gated workflow after explicit approval from an authorized approver.
 
@@ -44,12 +44,7 @@ List upcoming calendar events:
 node {baseDir}/scripts/google.js calendar list --days 14
 ```
 
-Find 2–3 free 30-minute meeting slots (09:00–18:00 Asia/Hong_Kong, skipping weekends and busy events):
-
-```bash
-node {baseDir}/scripts/google.js calendar slots --days 10 --count 3
-node {baseDir}/scripts/google.js calendar slots --days 10 --count 3 --prefer-days tue,thu --prefer-window morning
-```
+Free meeting slots come from the `brightway_calendar_slots` plugin tool, the single source of truth for proposed times.
 
 ## Security Rules
 

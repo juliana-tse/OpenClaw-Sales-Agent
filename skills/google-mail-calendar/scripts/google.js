@@ -17,10 +17,9 @@
  *   node google.js gmail list [--query Q] [--max N]
  *   node google.js gmail get --id MESSAGE_ID
  *   node google.js calendar list [--days 14] [--from ISO] [--to ISO]
- *   node google.js calendar slots [--days 7] [--count 3] [--prefer-days tue,thu] [--prefer-window morning|afternoon|any]
  */
 
-import { readFile, writeFile, chmod } from "node:fs/promises";
+import { readFile, writeFile, chmod, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
@@ -34,6 +33,7 @@ const DEFAULT_CREDS_PATH = process.env.GOOGLE_OAUTH_CREDENTIALS || "~/.openclaw/
 const DEFAULT_TOKEN_PATH = process.env.GOOGLE_OAUTH_TOKEN || "~/.openclaw/secrets/gmail-token.json";
 const DEFAULT_MAILBOX = process.env.BRIGHTWAY_MAILBOX || "agent-test@kazootechnology.com";
 const TZ = "Asia/Hong_Kong";
+const FETCH_TIMEOUT_MS = 30_000;
 
 function expandHome(p) {
   if (p === "~") return homedir();
@@ -73,10 +73,18 @@ async function readToken() {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
+// The plugin reads this token file concurrently, so replace it atomically.
 async function saveToken(tok) {
   const path = expandHome(DEFAULT_TOKEN_PATH);
-  await writeFile(path, JSON.stringify(tok, null, 2), { mode: 0o600 });
-  await chmod(path, 0o600);
+  const tmpPath = `${path}.tmp.${process.pid}`;
+  try {
+    await writeFile(tmpPath, JSON.stringify(tok, null, 2), { mode: 0o600 });
+    await chmod(tmpPath, 0o600);
+    await rename(tmpPath, path);
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }
 
 async function revokeToken(tokenValue) {
@@ -85,6 +93,7 @@ async function revokeToken(tokenValue) {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ token: tokenValue }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }).catch(() => {});
 }
 
@@ -107,6 +116,7 @@ export async function getAccessToken() {
       refresh_token: tok.refresh_token,
       grant_type: "refresh_token",
     }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json();
   if (!res.ok) {
@@ -132,6 +142,7 @@ async function gfetch(url, { method = "GET", body, accessToken } = {}) {
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const text = await res.text();
   let data = null;
@@ -195,6 +206,7 @@ async function authComplete(flags) {
       redirect_uri: creds.redirect_uris[0],
       grant_type: "authorization_code",
     }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const tokens = await res.json();
   if (!res.ok) {
@@ -246,9 +258,7 @@ async function authStatus() {
 }
 
 function decodeBase64Url(str) {
-  if (!str) return "";
-  const norm = str.replace(/-/g, "+").replace(/_/g, "/");
-  return Buffer.from(norm, "base64").toString("utf8");
+  return Buffer.from(str, "base64url").toString("utf8");
 }
 
 function extractBody(payload) {
@@ -360,128 +370,6 @@ async function calendarList(flags) {
   return { timeZone: TZ, timeMin, timeMax, count: events.length, events };
 }
 
-// Convert a wall-clock YYYY-MM-DD HH:MM in Asia/Hong_Kong (+08:00, no DST) to UTC ms
-function hktDateMs(year, month, day, hour, minute) {
-  return Date.UTC(year, month - 1, day, hour - 8, minute, 0, 0);
-}
-
-function hktParts(ms) {
-  const d = new Date(ms + 8 * 3600_000);
-  return {
-    year: d.getUTCFullYear(),
-    month: d.getUTCMonth() + 1,
-    day: d.getUTCDate(),
-    dow: d.getUTCDay(), // 0=Sun..6=Sat
-    hour: d.getUTCHours(),
-    minute: d.getUTCMinutes(),
-  };
-}
-
-function formatHktIso(ms) {
-  const p = hktParts(ms);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}:00+08:00`;
-}
-
-function formatHktHuman(startMs, endMs) {
-  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const s = hktParts(startMs);
-  const e = hktParts(endMs);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${days[s.dow]} ${s.day} ${months[s.month - 1]} ${s.year}, ${pad(s.hour)}:${pad(s.minute)}–${pad(e.hour)}:${pad(e.minute)} HKT`;
-}
-
-async function calendarSlots(flags) {
-  const lookaheadDays = Number(flags.days || 10);
-  const count = Math.min(Math.max(Number(flags.count || 3), 2), 5);
-  const preferWindow = String(flags["prefer-window"] || "any").toLowerCase();
-  const dayNames = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
-  const preferDays = flags["prefer-days"]
-    ? String(flags["prefer-days"])
-        .toLowerCase()
-        .split(",")
-        .map((x) => dayNames[x.trim()])
-        .filter((x) => x !== undefined)
-    : [];
-
-  const nowMs = Date.now();
-  const minLeadMs = nowMs + 2 * 3600_000; // at least 2 hours notice
-  const cal = await calendarList({ days: lookaheadDays });
-
-  const busy = cal.events
-    .filter((ev) => ev.blocksTime && ev.start && ev.end)
-    .map((ev) => {
-      // Handle all-day busy events (YYYY-MM-DD) in HKT
-      const parseTs = (s, isEnd) => {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-          const [y, m, d] = s.split("-").map(Number);
-          return hktDateMs(y, m, d, 0, 0);
-        }
-        return Date.parse(s);
-      };
-      return { start: parseTs(ev.start, false), end: parseTs(ev.end, true) };
-    });
-
-  const candidates = [];
-  const startDay = hktParts(nowMs);
-  for (let offset = 0; offset <= lookaheadDays; offset += 1) {
-    const baseMs = hktDateMs(startDay.year, startDay.month, startDay.day + offset, 9, 0);
-    const p = hktParts(baseMs);
-    if (p.dow === 0 || p.dow === 6) continue; // skip weekends
-
-    for (let minutes = 0; minutes <= 9 * 60 - 30; minutes += 30) {
-      const slotStart = baseMs + minutes * 60_000;
-      const slotEnd = slotStart + 30 * 60_000;
-      if (slotStart < minLeadMs) continue;
-      const overlaps = busy.some((b) => slotStart < b.end && slotEnd > b.start);
-      if (overlaps) continue;
-
-      const sp = hktParts(slotStart);
-      let score = 0;
-      if (preferDays.length && preferDays.includes(sp.dow)) score += 10;
-      if (preferWindow === "morning" && sp.hour < 12) score += 5;
-      if (preferWindow === "afternoon" && sp.hour >= 13) score += 5;
-      // Prefer clean on-the-hour or half-hour business times (10:00, 11:00, 14:00, 15:00)
-      if ([10, 11, 14, 15, 16].includes(sp.hour) && sp.minute === 0) score += 2;
-
-      candidates.push({
-        start: formatHktIso(slotStart),
-        end: formatHktIso(slotEnd),
-        label: formatHktHuman(slotStart, slotEnd),
-        dayKey: `${sp.year}-${sp.month}-${sp.day}`,
-        score,
-        startMs: slotStart,
-      });
-    }
-  }
-
-  // Sort by preference score desc, then chronological; spread across different days when possible
-  candidates.sort((a, b) => b.score - a.score || a.startMs - b.startMs);
-  const picked = [];
-  const usedDays = new Set();
-  for (const c of candidates) {
-    if (picked.length >= count) break;
-    if (!usedDays.has(c.dayKey)) {
-      picked.push(c);
-      usedDays.add(c.dayKey);
-    }
-  }
-  for (const c of candidates) {
-    if (picked.length >= count) break;
-    if (!picked.some((p) => Math.abs(p.startMs - c.startMs) < 90 * 60_000)) {
-      picked.push(c);
-    }
-  }
-  picked.sort((a, b) => a.startMs - b.startMs);
-
-  return {
-    timeZone: TZ,
-    businessHours: "Mon-Fri 09:00-18:00 Asia/Hong_Kong",
-    slots: picked.map(({ start, end, label }) => ({ start, end, label })),
-  };
-}
-
 function usage() {
   console.log(`Usage:
   google.js auth start [--hint agent-test@kazootechnology.com]
@@ -489,8 +377,7 @@ function usage() {
   google.js auth status
   google.js gmail list [--query Q] [--max 25]
   google.js gmail get --id MESSAGE_ID
-  google.js calendar list [--days 14] [--from ISO] [--to ISO]
-  google.js calendar slots [--days 10] [--count 3] [--prefer-days tue,thu] [--prefer-window morning|afternoon|any]`);
+  google.js calendar list [--days 14] [--from ISO] [--to ISO]`);
 }
 
 async function main() {
@@ -507,7 +394,6 @@ async function main() {
   else if (group === "gmail" && action === "list") data = await gmailList(flags);
   else if (group === "gmail" && action === "get") data = await gmailGet(flags);
   else if (group === "calendar" && action === "list") data = await calendarList(flags);
-  else if (group === "calendar" && action === "slots") data = await calendarSlots(flags);
   else throw new Error(`Unknown command: ${group} ${action || ""}`);
 
   console.log(JSON.stringify(data, null, 2));

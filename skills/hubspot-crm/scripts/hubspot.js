@@ -10,6 +10,7 @@
  */
 
 const BASE = "https://api.hubapi.com";
+const FETCH_TIMEOUT_MS = 30_000;
 
 const OBJECTS = {
   contacts: "contacts",
@@ -65,6 +66,7 @@ async function hubspot(path, { method = "GET", body } = {}) {
       "Content-Type": "application/json",
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const text = await response.text();
   let data = null;
