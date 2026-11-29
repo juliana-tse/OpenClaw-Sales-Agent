@@ -1,0 +1,68 @@
+{
+  "id": "brightway-sales",
+  "name": "Brightway Sales",
+  "description": "Scoped Gmail, Google Calendar, HubSpot CRM, and Member-ID approval-gated tools for Brightway Academy.",
+  "version": "1.0.0",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "default": "agent-test@kazootechnology.com"
+      },
+      "salesChannelId": {
+        "type": "string",
+        "default": ""
+      },
+      "crmAllowedUserIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      },
+      "approverUserIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      },
+      "approvalTimeoutHours": {
+        "type": "number",
+        "default": 24
+      },
+      "credentialsPath": {
+        "type": "string",
+        "default": "~/.openclaw/secrets/gmail-credentials.json"
+      },
+      "tokenPath": {
+        "type": "string",
+        "default": "~/.openclaw/secrets/gmail-token.json"
+      },
+      "hubspotEnvPath": {
+        "type": "string",
+        "default": "~/.openclaw/.env"
+      },
+      "statePath": {
+        "type": "string",
+        "default": "~/.openclaw/state/brightway-sales-state.json"
+      }
+    }
+  },
+  "contracts": {
+    "tools": [
+      "brightway_inbox_scan",
+      "brightway_calendar_slots",
+      "brightway_crm_lookup",
+      "brightway_crm_log_inquiry",
+      "brightway_create_approval",
+      "brightway_approve_and_send",
+      "brightway_approval_manage"
+    ]
+  }
+}

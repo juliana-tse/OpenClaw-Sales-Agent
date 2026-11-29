@@ -1,0 +1,12 @@
+{
+  "name": "brightway-sales",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Scoped, least-privilege Gmail, Google Calendar, HubSpot CRM, and approval-gated workflow tools for Brightway Academy Sales Agent.",
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ]
+  }
+}
